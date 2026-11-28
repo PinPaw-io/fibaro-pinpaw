@@ -773,6 +773,88 @@ test("the sleeping-mode button acts on the primary pet", function()
 end)
 
 --------------------------------------------------------------------------------
+-- Activity, calories and behaviour alerts
+--------------------------------------------------------------------------------
+
+local function stubInsights(petId, activity, energy, alerts)
+  local today = os.date("%Y-%m-%d")
+  Stub.responses[string.format("GET /api/pets/%d/activity/daily?from=%s&to=%s", petId, today, today)] =
+    { status = 200, body = activity }
+  Stub.responses[string.format("GET /api/pets/%d/activity/energy", petId)] =
+    { status = 200, body = energy }
+  Stub.responses[string.format("GET /api/pets/%d/behavior-alerts?status=OPEN", petId)] =
+    { status = 200, body = alerts }
+end
+
+local function insightRequests()
+  local count = 0
+  for _, key in ipairs(sentKeys()) do
+    if key:find("/activity/", 1, true) or key:find("/behavior-alerts", 1, true) then
+      count = count + 1
+    end
+  end
+  return count
+end
+
+test("activity, calories and behaviour reach their children", function()
+  Stub.locations = { HOME }
+  stubInsights(7,
+    { { activeMinutes = 95, inactiveMinutes = 300, sleepMinutes = 410 } },
+    { todayBurnedKcal = 620, eatenKcal = 480 },
+    { { severity = "HIGH", rule = "SLEEP_DROP" } })
+  local qa = startWith({ pet() })
+
+  equals(childValue(qa, 7, "activeToday"), 95, "active minutes")
+  equals(childValue(qa, 7, "calmToday"), 300, "calm movement minutes")
+  equals(childValue(qa, 7, "sleepToday"), 410, "sleep minutes")
+  equals(childValue(qa, 7, "kcalBurned"), 620, "kcal burned")
+  equals(childValue(qa, 7, "kcalEaten"), 480, "kcal eaten")
+  equals(childValue(qa, 7, "behavior"), true, "open alert turns the child on")
+end)
+
+test("a day with nothing recorded reads as zero minutes and no alert", function()
+  Stub.locations = { HOME }
+  stubInsights(7, {}, { todayBurnedKcal = 300 }, {})
+  local qa = startWith({ pet() })
+
+  equals(childValue(qa, 7, "activeToday"), 0, "no row means zero active minutes")
+  equals(childValue(qa, 7, "sleepToday"), 0, "and zero sleep")
+  equals(childValue(qa, 7, "kcalEaten"), 0, "no meal ticked off reads as zero")
+  equals(childValue(qa, 7, "behavior"), false, "no open alerts")
+end)
+
+test("insights are fetched on a slower cadence than the pet list", function()
+  Stub.locations = { HOME }
+  stubInsights(7, {}, {}, {})
+  local qa = startWith({ pet() })
+  equals(insightRequests(), 3, "three requests on the first poll")
+
+  qa:poll()
+  qa:poll()
+  equals(insightRequests(), 3, "none on the next polls")
+
+  qa.insightsFetchedAt = qa.insightsFetchedAt - 601
+  qa:poll()
+  equals(insightRequests(), 6, "fetched again once the interval has passed")
+end)
+
+test("a failed insight request is not fatal and keeps the last value", function()
+  Stub.locations = { HOME }
+  stubInsights(7, { { activeMinutes = 40 } }, {}, {})
+  local qa = startWith({ pet() })
+  equals(childValue(qa, 7, "activeToday"), 40, "first value")
+
+  Stub.responses = { ["GET /api/pets"] = { status = 200, body = { pet() } },
+    ["GET /api/device-states/my-pets"] = { status = 200, body = {} } }
+  qa.insightsFetchedAt = qa.insightsFetchedAt - 601
+  qa:poll()
+
+  equals(childValue(qa, 7, "activeToday"), 40, "kept after the requests failed")
+  equals(qa.failureCount, 0, "not counted as an API failure")
+  equals(qa.halted, false, "still polling")
+end)
+
+--------------------------------------------------------------------------------
 
 print(string.format("\n%d passed, %d failed", passed, failed))
 os.exit(failed == 0 and 0 or 1)
