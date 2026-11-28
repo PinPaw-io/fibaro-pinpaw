@@ -32,6 +32,11 @@ local ZONE_REFRESH_EVERY = 10
 -- a descriptive User-Agent. We stay far below that: opt-in only, and never
 -- more than one lookup per this many seconds regardless of how often we poll.
 local GEOCODE_MIN_INTERVAL = 120
+-- Today's activity, calories and behaviour alerts move over minutes and cost
+-- three requests per pet, so they are re-fetched this often rather than on
+-- every poll (and straight away when the day rolls over).
+local INSIGHTS_INTERVAL = 600
+
 local GEOCODE_USER_AGENT = "fibaro-pinpaw/1.0 (+https://github.com/PinPaw-io/fibaro-pinpaw)"
 
 --------------------------------------------------------------------------------
@@ -49,6 +54,9 @@ function QuickApp:onInit()
   self.failureCount = 0
   self.deviceStates = {}
   self.states = {}
+  self.insights = {}
+  self.insightsFetchedAt = nil
+  self.insightsDay = nil
 
   self:updateView("lblStatus", "text", self:t("starting"))
 
@@ -148,6 +156,7 @@ function QuickApp:poll()
     self.failureCount = 0
     self:withDeviceStates(pets, function()
       self:onPets(pets)
+      self:refreshInsights(pets)
     end)
   end, function(kind, message)
     self:onApiError(kind, message)
@@ -211,6 +220,87 @@ function QuickApp:withDeviceStates(pets, done)
     self:debug(string.format("PinPaw: device states unavailable (%s): %s", kind, message))
     done()
   end)
+end
+
+--- Re-fetch today's activity, calories and open behaviour alerts when due.
+---
+--- Each request lands on its own: the answer is cached per pet, folded into
+--- that pet's last snapshot and pushed to its children. A failed request is
+--- logged and leaves the previous value in place, like the device states.
+function QuickApp:refreshInsights(pets)
+  local now = os.time()
+  local today = os.date("%Y-%m-%d")
+  local due = self.insightsFetchedAt == nil
+    or self.insightsDay ~= today
+    or now - self.insightsFetchedAt >= INSIGHTS_INTERVAL
+  if not due then
+    for _, pet in ipairs(pets) do
+      if pet.id ~= nil and self.insights[pet.id] == nil then
+        due = true
+        break
+      end
+    end
+  end
+  if not due then
+    return
+  end
+
+  if self.insightsDay ~= today then
+    -- Yesterday's numbers must not linger under a "today" label.
+    self.insights = {}
+  end
+  self.insightsFetchedAt = now
+  self.insightsDay = today
+
+  for _, pet in ipairs(pets) do
+    local petId = pet.id
+    if petId ~= nil then
+      self.insights[petId] = self.insights[petId] or {}
+      local function store(key)
+        return function(value)
+          self.insights[petId][key] = value
+          local state = self.states[petId]
+          if state then
+            self:applyInsights(state)
+            self:refreshChildren(state)
+          end
+        end
+      end
+      local function failed(kind, message)
+        self:debug(string.format("PinPaw: insights for pet %s unavailable (%s): %s",
+          tostring(petId), kind, message))
+      end
+      self.api:getDailyActivity(petId, today, store("activity"), failed)
+      self.api:getEnergy(petId, store("energy"), failed)
+      self.api:getOpenBehaviorAlerts(petId, store("alerts"), failed)
+    end
+  end
+end
+
+--- Fold the cached activity, energy and alerts for a pet into its snapshot.
+function QuickApp:applyInsights(state)
+  local insights = self.insights[state.petId]
+  if not insights then
+    return
+  end
+  local activity = insights.activity
+  if activity then
+    -- The backend leaves out days with nothing recorded, which for today
+    -- means nothing yet, so a missing number is zero rather than unknown.
+    state.activeMinutes = tonumber(activity.activeMinutes) or 0
+    state.calmMinutes = tonumber(activity.inactiveMinutes) or 0
+    state.sleepMinutes = tonumber(activity.sleepMinutes) or 0
+  end
+  local energy = insights.energy
+  if energy then
+    state.kcalBurned = tonumber(energy.todayBurnedKcal)
+    -- Null until a meal is ticked off today. A sensor needs a number, and
+    -- leaving it alone would carry yesterday's value past midnight.
+    state.kcalEaten = tonumber(energy.eatenKcal) or 0
+  end
+  if type(insights.alerts) == "table" then
+    state.behaviorChange = #insights.alerts > 0
+  end
 end
 
 function QuickApp:onApiError(kind, message)
@@ -324,6 +414,8 @@ function QuickApp:buildState(pet)
     state.led = deviceState.lightSwitch
     state.sound = deviceState.soundSwitch
   end
+
+  self:applyInsights(state)
 
   -- deviceStatus is the authoritative online flag when present, exactly as in
   -- the Home Assistant integration; latestPosition.online is the fallback.

@@ -8,7 +8,7 @@ devices you can use in blocks, scenes and the mobile app.
 
 > **Status: experimental. Not yet verified on real hardware.**
 > The API client, geofencing, state mapping and error handling are covered by
-> 106 automated tests that run against a stubbed HC3 runtime (`lua tests/run.lua`),
+> 123 automated tests that run against a stubbed HC3 runtime (`lua tests/run.lua`),
 > but the package has not yet been installed on a physical Home Center 3.
 > Expect rough edges around the HC3-specific parts, the `.fqa` import and the
 > UI layout in particular. Please report what you hit.
@@ -27,6 +27,19 @@ One QuickApp per account, and a set of child devices per pet:
 | Charging | `com.fibaro.binarySensor` | On the charger |
 | Motion | `com.fibaro.motionSensor` | Device reports movement |
 | Reported lost | `com.fibaro.binarySensor` | Pet is marked lost in the app |
+| Active time today | `com.fibaro.multilevelSensor` | Minutes of activity today |
+| Calm movement today | `com.fibaro.multilevelSensor` | Minutes of calm movement today |
+| Sleep time today | `com.fibaro.multilevelSensor` | Minutes of sleep today |
+| Calories burned today | `com.fibaro.multilevelSensor` | The app's kcal estimate for today |
+| Calories eaten today | `com.fibaro.multilevelSensor` | kcal from the meals ticked off in the app today, 0 until one is |
+| Behaviour change | `com.fibaro.binarySensor` | The app has an open behaviour change alert |
+
+Activity and calories are the same numbers as the daily report in the app; how
+much of the day the activity covers follows the pet's collar wear setting in the
+app. Behaviour change turns on while the app flags a change against the pet's
+usual baseline, for example noticeably less sleep or activity. These three are
+fetched every 10 minutes rather than on every poll, because they move slowly and
+cost three requests per pet. A failed fetch keeps the previous value.
 
 And a switch per mode the tracker supports:
 
@@ -158,7 +171,7 @@ fibaro.call(<quickAppDeviceId>, "sleepPet", 7)
 ## Development
 
 ```bash
-lua tests/run.lua              # 106 logic tests against a stubbed HC3 runtime
+lua tests/run.lua              # 123 logic tests against a stubbed HC3 runtime
 python3 tools/build_fqa.py     # rebuild dist/pinpaw.fqa from src/
 python3 tools/build_fqa.py --check   # fail if dist/ is stale
 ```

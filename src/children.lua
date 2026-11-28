@@ -24,10 +24,16 @@ on HC3 we have to compute ourselves.
     button.sleep_mode               sleep        com.fibaro.binarySwitch
     switch.led                      led          com.fibaro.binarySwitch
     switch.sound                    sound        com.fibaro.binarySwitch
+    sensor.active_time_today        activeToday  com.fibaro.multilevelSensor
+    sensor.calm_time_today          calmToday    com.fibaro.multilevelSensor
+    sensor.sleep_time_today         sleepToday   com.fibaro.multilevelSensor
+    sensor.calories_burned_today    kcalBurned   com.fibaro.multilevelSensor
+    sensor.calories_eaten_today     kcalEaten    com.fibaro.multilevelSensor
+    binary_sensor.behavior_change   behavior     com.fibaro.binarySensor
 
 All roles share ONE Lua class. QuickApp:initChildDevices maps children back to
 classes by device *type* after a restart, and several roles here share a type
-(four of them are com.fibaro.binarySensor, seven com.fibaro.binarySwitch), so a
+(five of them are com.fibaro.binarySensor, seven com.fibaro.binarySwitch), so a
 class-per-role scheme would not survive a reboot -- HC3 could not tell which
 class to rebuild. Instead each child stores its role in a QuickApp variable and
 dispatches on it.
@@ -133,6 +139,41 @@ PINPAW_CHILD_ROLES = {
     type = "com.fibaro.binarySwitch",
     writer = "sound",
     requires = { PINPAW_CMD.soundOn, PINPAW_CMD.soundOff },
+  },
+  {
+    role = "activeToday",
+    label = "Active time today",
+    type = "com.fibaro.multilevelSensor",
+    properties = { unit = "min" },
+  },
+  {
+    role = "calmToday",
+    label = "Calm movement today",
+    type = "com.fibaro.multilevelSensor",
+    properties = { unit = "min" },
+  },
+  {
+    role = "sleepToday",
+    label = "Sleep time today",
+    type = "com.fibaro.multilevelSensor",
+    properties = { unit = "min" },
+  },
+  {
+    role = "kcalBurned",
+    label = "Calories burned today",
+    type = "com.fibaro.multilevelSensor",
+    properties = { unit = "kcal" },
+  },
+  {
+    role = "kcalEaten",
+    label = "Calories eaten today",
+    type = "com.fibaro.multilevelSensor",
+    properties = { unit = "kcal" },
+  },
+  {
+    role = "behavior",
+    label = "Behaviour change",
+    type = "com.fibaro.binarySensor",
   },
 }
 
@@ -256,6 +297,31 @@ UPDATERS.sound = function(child, state)
     return
   end
   child:updateProperty("value", state.sound)
+end
+
+--- Numeric roles that copy one state field straight into the child's value.
+local NUMERIC_FIELDS = {
+  activeToday = "activeMinutes",
+  calmToday = "calmMinutes",
+  sleepToday = "sleepMinutes",
+  kcalBurned = "kcalBurned",
+  kcalEaten = "kcalEaten",
+}
+
+for role, field in pairs(NUMERIC_FIELDS) do
+  UPDATERS[role] = function(child, state)
+    if state[field] == nil then
+      return
+    end
+    child:updateProperty("value", state[field])
+  end
+end
+
+UPDATERS.behavior = function(child, state)
+  if state.behaviorChange == nil then
+    return
+  end
+  child:updateProperty("value", state.behaviorChange)
 end
 
 -- No updater for "sleep": it is a momentary button, not a state. The parent

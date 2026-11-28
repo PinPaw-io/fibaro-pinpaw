@@ -133,6 +133,55 @@ function PinPawApi:getDeviceStates(onSuccess, onError)
   end, onError)
 end
 
+--- GET /api/pets/{id}/activity/daily for a single day (YYYY-MM-DD). Hands back
+--- that day's row (activeMinutes, inactiveMinutes, sleepMinutes, ...),
+--- or an empty table when the tracker has nothing for the day yet.
+function PinPawApi:getDailyActivity(petId, day, onSuccess, onError)
+  self:_request(
+    "GET",
+    string.format("/api/pets/%s/activity/daily?from=%s&to=%s", tostring(petId), day, day),
+    nil,
+    function(data)
+      if type(data) ~= "table" then
+        onError("parse", "activity/daily did not return a list")
+        return
+      end
+      onSuccess(data[1] or {})
+    end,
+    onError
+  )
+end
+
+--- GET /api/pets/{id}/activity/energy -- today's kcal burned, eaten and planned.
+function PinPawApi:getEnergy(petId, onSuccess, onError)
+  self:_request("GET", string.format("/api/pets/%s/activity/energy", tostring(petId)), nil,
+    function(data)
+      if type(data) ~= "table" then
+        onError("parse", "activity/energy did not return an object")
+        return
+      end
+      onSuccess(data)
+    end, onError)
+end
+
+--- GET /api/pets/{id}/behavior-alerts?status=OPEN -- behaviour changes the app
+--- is still flagging. Empty when the backend has behaviour alerts switched off.
+function PinPawApi:getOpenBehaviorAlerts(petId, onSuccess, onError)
+  self:_request(
+    "GET",
+    string.format("/api/pets/%s/behavior-alerts?status=OPEN", tostring(petId)),
+    nil,
+    function(data)
+      if type(data) ~= "table" then
+        onError("parse", "behavior-alerts did not return a list")
+        return
+      end
+      onSuccess(data)
+    end,
+    onError
+  )
+end
+
 --- PUT /api/pets/{id}/car-mode -- the pet is riding along, so no walk is recorded.
 function PinPawApi:setCarMode(petId, enabled, onSuccess, onError)
   self:_request(
